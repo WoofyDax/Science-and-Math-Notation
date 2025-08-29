@@ -1,0 +1,184 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Scientific & Math Note-Taker (updated)</title>
+  <style>
+    :root{--bg:#0b1020;--panel:#101634;--muted:#7b88a8;--text:#e6ebff;--accent:#6ae3ff;--ok:#53d38b;--warn:#ffcf5a;--err:#ff7d7d}
+    *{box-sizing:border-box}
+    html,body{height:100%;background:var(--bg);color:var(--text);font:16px/1.5 system-ui,-apple-system,Segoe UI,Roboto,Ubuntu,Cantarell,Noto Sans,sans-serif}
+    .wrap{max-width:1200px;margin:0 auto;padding:28px}
+    h1{font-weight:800;letter-spacing:.2px;margin:0 0 6px;font-size:30px}
+    .sub{color:var(--muted);margin-bottom:18px}
+    .grid{display:grid;grid-template-columns:1fr 1fr;gap:16px}
+    .panel{background:var(--panel);border:1px solid #1c2450;border-radius:16px;padding:14px 16px;box-shadow:0 10px 30px rgba(0,0,0,.35)}
+    textarea{width:100%;min-height:160px;background:#0a0f25;color:var(--text);border:1px solid #1c2450;border-radius:12px;padding:12px 14px;resize:vertical}
+    pre.out, .out{min-height:180px;background:#090e21;border:1px solid #1c2450;border-radius:12px;padding:12px 14px;white-space:pre-wrap;font-family:ui-monospace,Menlo,Consolas,monospace;font-size:15px}
+    .math{font-family:Times New Roman, Cambria Math, serif;font-size:18px;line-height:1.6}
+    .frac{display:inline-flex;flex-direction:column;align-items:center;margin:0 2px;vertical-align:middle}
+    .frac .bar{width:100%;height:1px;background:#a8b5ff;margin:1px 0}
+    .sup{vertical-align:super;font-size:.75em}
+    .sub{vertical-align:sub;font-size:.75em}
+    .sqrt::before{content:"√";font-size:1.2em;margin-right:2px}
+    .abs{border-left:1px solid #a8b5ff;border-right:1px solid #a8b5ff;padding:0 3px;margin:0 2px}
+    .ai-chip{border:1px solid #2c3570;background:#0d1534;border-radius:999px;padding:4px 8px;font-size:12px;opacity:.85;margin:2px}
+
+    /* chemistry tiny bottom-right subscript for single-atom notation */
+    .chem-atom{position:relative;display:inline-block;padding-right:0.18em;vertical-align:baseline}
+    .chem-atom .chem-sub{position:absolute;right:-0.12em;bottom:-0.32em;font-size:0.62em;line-height:1}
+
+    @media (max-width:700px){.grid{grid-template-columns:1fr}}
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <h1>Scientific & Math Note-Taker</h1>
+    <div class="sub">Type natural phrases like <code>meters per second</code>, <code>ten to the twenty-fourth</code>, or <code>carbon with 6 atoms</code> and get textbook-style formatting instantly.</div>
+
+    <div class="grid">
+      <section class="panel">
+        <h2>Input</h2>
+        <textarea id="src" placeholder="e.g., meters per second squared, ten to the twenty fourth watts divided by amps, H2O, sqrt of x, eighty seven meters per second, carbon with 6 atoms"></textarea>
+      </section>
+
+      <section class="panel">
+        <h2>Formatted Notes</h2>
+        <div id="pretty" class="out math"></div>
+      </section>
+    </div>
+
+    <section class="panel" style="margin-top:16px">
+      <h2>AI Processing</h2>
+      <div id="aiBar"></div>
+    </section>
+  </div>
+
+  <script>
+    // ---------- helpers & data ----------
+    const $ = sel=>document.querySelector(sel);
+
+    const siUnits = {
+      'meter':'m','metre':'m','meters':'m','metres':'m','second':'s','seconds':'s','sec':'s','secs':'s','gram':'g','grams':'g',
+      'kilogram':'kg','amp':'A','ampere':'A','amperes':'A','amps':'A','kelvin':'K','kelvins':'K','mole':'mol','moles':'mol','candela':'cd','candelas':'cd',
+      'newton':'N','joule':'J','volt':'V','watt':'W','ohm':'Ω','ohms':'Ω','coulomb':'C','pascal':'Pa','hertz':'Hz','tesla':'T','weber':'Wb','henry':'H','farad':'F',
+      'liter':'L','litre':'L','liters':'L','litres':'L','degree celsius':'°C','celsius':'°C','fahrenheit':'°F'
+    };
+
+    const prefixes = {yotta:'Y',zetta:'Z',exa:'E',peta:'P',tera:'T',giga:'G',mega:'M',kilo:'k',hecto:'h',deca:'da',deka:'da',
+      deci:'d',centi:'c',milli:'m',micro:'μ',nano:'n',pico:'p',femto:'f',atto:'a',zepto:'z',yocto:'y'};
+
+    const ops = {'divided by':'/','over':'/','per':'/','times':'×','multiplied by':'×','plus':'+','minus':'−','equals':'='};
+
+    // number words
+    const NUM_WORDS = {zero:0, one:1, two:2, three:3, four:4, five:5, six:6, seven:7, eight:8, nine:9, ten:10, eleven:11, twelve:12, thirteen:13, fourteen:14, fifteen:15, sixteen:16, seventeen:17, eighteen:18, nineteen:19, twenty:20, thirty:30, forty:40, fifty:50, sixty:60, seventy:70, eighty:80, ninety:90, hundred:100, thousand:1000, million:1000000};
+
+    function wordsToNumber(phrase){
+      if(!phrase) return null;
+      phrase = phrase.toLowerCase().replace(/-/g,' ').replace(/ and /g,' ').trim();
+      const parts = phrase.split(/\s+/);
+      let total = 0, current = 0;
+      for(const p of parts){
+        if(NUM_WORDS[p]==null) return null;
+        const val = NUM_WORDS[p];
+        if(val === 100){ current = (current || 1) * 100; }
+        else if(val >= 1000){ current = (current || 1) * val; total += current; current = 0; }
+        else { current += val; }
+      }
+      return total + current;
+    }
+
+    // regex to match likely number-word phrases (we'll validate each match with wordsToNumber)
+    const numberWordRegex = /\b(?:zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|hundred|thousand|million|and|-)\b(?:[\s-]*(?:zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|hundred|thousand|million|and|-))*\b/gi;
+
+    // element name -> symbol for quick mapping (expandable)
+    const ELEMENTS = { carbon:'C', hydrogen:'H', oxygen:'O', nitrogen:'N', sulfur:'S', phosphorus:'P', chlorine:'Cl', sodium:'Na', potassium:'K' };
+
+    function elementNameToSymbol(name){
+      if(!name) return null;
+      const low = name.toLowerCase();
+      return ELEMENTS[low] || ( /^[a-z]{1,2}$/i.test(name) ? name.charAt(0).toUpperCase()+ (name.length>1?name.charAt(1).toLowerCase(): '') : null );
+    }
+
+    // ---------- parsing pipeline ----------
+    function parseText(input){
+      if(!input) return '';
+      let s = input;
+
+      // 1) replace number-words like "eighty seven" -> 87
+      s = s.replace(numberWordRegex, (m)=>{
+        const n = wordsToNumber(m);
+        return n!=null ? String(n) : m;
+      });
+
+      // 2) common fuzzy fixes
+      s = s.replace(/twentiforth/gi,'twenty fourth');
+
+      // 3) scientific notation (ten to the twenty fourth)
+      s = s.replace(/ten\s+to\s+the\s+([0-9\-+]+)/gi, (m,n)=> `10<sup>${n}</sup>` );
+      s = s.replace(/ten\s+to\s+the\s+([a-z\s\-]+)/gi, (m,words)=>{ const n = wordsToNumber(words); return n!=null? `10<sup>${n}</sup>`: m; });
+
+      // 4) spoken powers: "x to the third"
+      s = s.replace(/([A-Za-z0-9\)\]\}]+)\s+to the\s+([0-9\-+]+)/gi, (m,base,p)=> `${base}<sup>${p}</sup>`);
+      s = s.replace(/([A-Za-z0-9\)\]\}]+)\s+to the\s+([a-z\s\-]+)/gi, (m,base,words)=>{ const n = wordsToNumber(words); return n!=null? `${base}<sup>${n}</sup>`: m; });
+
+      // 5) squared / cubed
+      s = s.replace(/\b([A-Za-z0-9]+)\s+squared\b/gi, '$1<sup>2</sup>');
+      s = s.replace(/\b([A-Za-z0-9]+)\s+cubed\b/gi, '$1<sup>3</sup>');
+
+      // 6) sqrt / absolute / delta
+      s = s.replace(/\bsqrt(?: of)?\s*\(?([A-Za-z0-9\s\+\-\*\/\^\(\)]+)\)?/gi, (m,inner)=> `√(${inner.trim()})`);
+      s = s.replace(/\babs(?:olute value of)?\s*\(?([^\)]+)\)?/gi, (m,inner)=> `|${inner.trim()}|`);
+      s = s.replace(/\bdelta\b/gi, 'Δ');
+
+      // 7) operators
+      for(const k in ops){ s = s.replace(new RegExp('\\b'+k+'\\b','gi'), ' '+ops[k]+' '); }
+
+      // 8) units (multi-word first)
+      s = s.replace(/degree celsius/gi, '°C');
+      for(const k in siUnits){ s = s.replace(new RegExp('\\b'+k+'\\b','gi'), siUnits[k]); }
+
+      // 9) prefixes combined with units (e.g., kilometer)
+      for(const p in prefixes){ for(const u in siUnits){ const word = p+u; s = s.replace(new RegExp('\\b'+word+'\\b','gi'), prefixes[p]+siUnits[u]); }}
+
+      // 10) chemistry: spelled element names followed by a number: "carbon 6" or "carbon with 6 atoms"
+      s = s.replace(/\b([A-Za-z]+)\s*(?:with\s*)?(\d+)\s*atoms?\b/gi, (m,name,num)=>{
+        const sym = elementNameToSymbol(name);
+        if(sym) return `<span class="chem-atom">${sym}<span class="chem-sub">${num}</span></span>`;
+        return m;
+      });
+
+      // 11) inline chemical formulas like H2O -> H₂O but using our chem-atom markup for nice bottom-right
+      s = s.replace(/([A-Za-z][a-z]?)([0-9]+)/g, (m,el,num)=>{
+        // if it's part of a longer token like H2O we still transform each pair
+        return `<span class="chem-atom">${el}<span class="chem-sub">${num}</span></span>`;
+      });
+
+      // 12) ionic charges: e.g., Na+ or Fe2+ (we support both + and -)
+      s = s.replace(/([A-Za-z][a-z]?)(?:\s*)([0-9]*)([+-])/g, (m,el,num,sign)=>{
+        const base = el + (num? `<sub>${num}</sub>` : '');
+        return `${base}<sup>${sign==='+'?'+':'−'}</sup>`;
+      });
+
+      // 13) fractions: convert 'a / b' into vertical fraction if simple tokens
+      s = s.replace(/\b([A-Za-z0-9°μΩ\.\+\-]+)\s*\/\s*([A-Za-z0-9°μΩ\.\+\-]+)\b/g, (m,a,b)=> `<span class="frac"><span class="num">${a}</span><span class="bar"></span><span class="den">${b}</span></span>`);
+
+      // cleanup spaces around operators
+      s = s.replace(/\s{2,}/g,' ').trim();
+      return s;
+    }
+
+    // ---------- UI ----------
+    function update(){ const input = $('#src').value; $('#pretty').innerHTML = parseText(input); spinAI(); }
+
+    const aiPhrases = ['normalizing SI units','converting scientific notation','rendering fractions','superscripting exponents','chemistry subscripts','typo forgiveness','render pipeline'];
+    function spinAI(){ $('#aiBar').innerHTML = aiPhrases.map(p=>`<span class="ai-chip">${p}</span>`).join(''); }
+
+    $('#src').addEventListener('input', update);
+
+    // initial sample
+    $('#src').value = 'eighty seven meters per second\ncarbon with 6 atoms\nH2O\nten to the twenty fourth meters per second';
+    update();
+  </script>
+</body>
+</html>
